@@ -384,6 +384,9 @@ class MyTwitterPlugin(Star):
                 screenshot_theme=self.screenshot_theme,
                 video_max_size_mb=self.video_max_size_mb,
                 translate_enabled=self.translate_enabled,
+                show_translation_source=self._cfg(
+                    "translation", "twitter_show_translation_source", False
+                ) is True,
                 translate_target_lang=self.translate_target_lang,
                 translate_provider_id=self.translate_provider_id,
                 translate_timeout_seconds=self.translate_timeout_seconds,

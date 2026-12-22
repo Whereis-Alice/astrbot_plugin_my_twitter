@@ -189,6 +189,12 @@
         "default": false,
         "hint": "开启后，推文正文将被翻译为目标语言"
       },
+      "twitter_show_translation_source": {
+        "description": "显示翻译来源",
+        "type": "bool",
+        "default": false,
+        "hint": "开启后，文字消息和截图会在翻译成功时显示“由 … 翻译自原文”。关闭仅隐藏署名，仍显示译文。"
+      },
       "twitter_translate_target_lang": {
         "description": "翻译目标语言",
         "type": "string",

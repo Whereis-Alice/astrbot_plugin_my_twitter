@@ -38,6 +38,7 @@ class TweetMessageSettings:
     pre_download_media: bool
     proxy: str | None
     translate_timeout_seconds: int = 60
+    show_translation_source: bool = False
 
 
 @dataclass(slots=True)
@@ -475,7 +476,9 @@ class TweetMessageService:
             )
 
         quote_translated = bool((quote or {}).get("translated_text"))
-        if translate_model and (translated_text is not None or quote_translated):
+        if self.settings.show_translation_source and translate_model and (
+            translated_text is not None or quote_translated
+        ):
             append_text_section(f"（由 {translate_model} 翻译自原文）")
 
         if text_sections:
@@ -595,7 +598,7 @@ class TweetMessageService:
                 username,
                 render_tweet_info,
                 translated_text=translated_text,
-                translate_model=translate_model,
+                translate_model=translate_model if self.settings.show_translation_source else None,
                 theme=self.settings.screenshot_theme,
             )
             rendered_url = await self.html_render(

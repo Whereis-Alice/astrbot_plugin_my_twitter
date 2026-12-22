@@ -633,6 +633,7 @@ async def test_text_layout_keeps_retweet_quote_and_translation_paragraphs(
         _message_settings(
             plugin_module,
             text_render_mode="text",
+            show_translation_source=True,
             include_tweet_link=True,
             pre_download_media=False,
             proxy=None,

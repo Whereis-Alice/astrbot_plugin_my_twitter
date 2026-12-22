@@ -196,6 +196,36 @@ def plugin_module():
     return _load_main_module()
 
 
+@pytest.mark.parametrize("mode", ["text", "screenshot", "fallback"])
+@pytest.mark.parametrize("setting", [None, False, True])
+async def test_translation_source_visibility(plugin_module, mode, setting):
+    config = {"message_format": {"twitter_text_render_mode": (
+        "text" if mode == "text" else "screenshot"
+    )}}
+    if setting is not None:
+        config["translation"] = {"twitter_show_translation_source": setting}
+    service = plugin_module.MyTwitterPlugin(object(), config).message_service
+    cards = []
+
+    async def render(template, context, options):
+        cards.append(context["tweet"])
+        if mode == "fallback":
+            raise RuntimeError("renderer unavailable")
+        return "https://example.org/card.png"
+
+    service.html_render = render
+    chain = await service.build_message_chain(
+        "artist", {"text": "original", "username": "artist"},
+        translated_text="译文", translate_model="provider/model",
+    )
+    if mode != "text":
+        assert cards[0]["text"] == "译文"
+        assert cards[0]["translation_note"] == ("由 provider/model 翻译自原文" if setting else "")
+    if mode != "screenshot":
+        assert "译文" in chain[0].text
+        assert ("provider/model" in chain[0].text) == bool(setting)
+
+
 @pytest.fixture
 def subscription_list_query(plugin_module):
     def make_query(count, name="x", flags=False):

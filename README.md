@@ -94,6 +94,10 @@ https://github.com/Whereis-Alice/astrbot_plugin_my_twitter
 }
 ```
 
+## 翻译设置
+
+在插件配置的 **翻译设置 → 显示翻译来源**（`twitter_show_translation_source`）中控制译文署名。默认关闭，已开启翻译的用户升级后仍能看到译文。开启并重载插件后，翻译成功时，文字消息和截图都会显示“由 … 翻译自原文”。
+
 ## 视频与 GIF
 
 - 支持 Nitter 视频/GIF 容器，以及 FxTwitter 的 `video`、`gif`、`animated_gif` 媒体数据。
