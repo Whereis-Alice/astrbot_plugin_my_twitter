@@ -15,6 +15,9 @@ from ..twitter_renderer import (
     tweet_card_render_options,
 )
 from .avatar_cache_service import AvatarCacheService
+from .tweet_links import (
+    body_links, has_translatable_text, mask_links_and_tags, restore_links_and_tags,
+)
 
 
 HtmlRender = Callable[..., Awaitable[str]]
@@ -253,7 +256,9 @@ class TweetMessageService:
 
         original_text = str(tweet_info.get("text") or "")
         quote_text = str(quote.get("text") or "")
-        if not (original_text.strip() or quote_text.strip()):
+        translate_body = has_translatable_text(original_text)
+        translate_quote = has_translatable_text(quote_text)
+        if not (translate_body or translate_quote):
             return None, None
 
         translated_text: str | None = None
@@ -271,7 +276,7 @@ class TweetMessageService:
             if cycle is not None and cycle.should_skip(provider_id):
                 skipped = True
                 return
-            if original_text.strip():
+            if translate_body:
                 main_translated, main_model = await self._translate_with_provider(
                     original_text, provider_id
                 )
@@ -279,7 +284,7 @@ class TweetMessageService:
                     translated_text, translate_model = main_translated, main_model
                 else:
                     failed = True
-            if quote_text.strip():
+            if translate_quote:
                 quote_translated, quote_model = await self._translate_with_provider(
                     quote_text, provider_id
                 )
@@ -373,16 +378,25 @@ class TweetMessageService:
                 "保持原文的语气和格式（如换行、表情符号等）。"
             )
 
+        prompt, originals = mask_links_and_tags(text)
+        if originals:
+            system_prompt += (
+                "\n请在原位置逐字保留形如 [[URL_1]] 和 [[TAG_2]] 的标记，不要新增网址或话题。"
+            )
         max_retries = 2
         for attempt in range(max_retries):
             try:
                 llm_resp = await self.context.llm_generate(
                     chat_provider_id=provider_id,
-                    prompt=text,
+                    prompt=prompt,
                     system_prompt=system_prompt,
                 )
                 translated = llm_resp.completion_text
                 if translated and translated.strip():
+                    translated = restore_links_and_tags(translated.strip(), originals)
+                    if translated is None:
+                        logger.warning("译文中的链接或话题标记异常，使用原文")
+                        return text, None
                     model_name = provider_id
                     try:
                         provider = self.context.get_provider_by_id(provider_id)
@@ -392,7 +406,7 @@ class TweetMessageService:
                                 model_name = meta.model_name or provider_id
                     except Exception:
                         pass
-                    return translated.strip(), model_name
+                    return translated, model_name
                 logger.warning(
                     f"翻译返回为空 (尝试 {attempt + 1}/{max_retries})"
                 )
@@ -611,11 +625,13 @@ class TweetMessageService:
                 raise RuntimeError("html_render returned an empty image result")
             chain.append(image_comp)
 
+        # 截图里的链接无法点击。正文外链与可选的原帖地址分别处理。
+        links = body_links(tweet_info) if render_text_card else []
         link_comp = self.tweet_link_component(tweet_info, username)
-        if link_comp is not None:
-            if chain:
-                chain.append(Comp.Plain("\n"))
-            chain.append(link_comp)
+        if link_comp is not None and link_comp.text not in links:
+            links.append(link_comp.text)
+        if links:
+            chain.append(Comp.Plain(("\n" if chain else "") + "\n".join(links)))
 
         quote = tweet_info.get("quote") or None
         if quote:

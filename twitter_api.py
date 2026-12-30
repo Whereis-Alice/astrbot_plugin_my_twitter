@@ -5,8 +5,9 @@ Twitter API 交互模块
 
 import asyncio
 import base64
+import copy
 import re
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from datetime import datetime
 from typing import Any, Optional
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
@@ -54,6 +55,122 @@ FXTWITTER_REQUEST_HEADERS = {
 
 # 直播推文链接特征（推文链接中包含此路径即为直播）
 BROADCAST_LINK_PATTERN = re.compile(r'/i/broadcasts/', re.IGNORECASE)
+
+
+def _web_link(value: object) -> str:
+    """只采用数据源提供的完整网页地址，不请求短链或推断省略的路径。"""
+    if not isinstance(value, str):
+        return ""
+    url = value.strip()
+    if not url or re.search(r'[\s\x00-\x1f<>"\\…]', url) or url.endswith("..."):
+        return ""
+    try:
+        parts = urlsplit(url)
+        if parts.scheme in ("http", "https") and parts.hostname and parts.username is None:
+            return url
+    except ValueError:
+        pass
+    return ""
+
+
+def _nitter_link(anchor: Tag, mirror: str) -> str:
+    """还原 Nitter 的站内帖子和短链路径，保留外站的查询串及片段。"""
+    expanded = _web_link(anchor.get("data-expanded-url"))
+    if expanded:
+        return expanded
+    href = str(anchor.get("href") or "").strip()
+    if href.startswith("//"):
+        href = "https:" + href
+    mirror = mirror.rstrip("/")
+    path = href.removeprefix(mirror) if href.startswith(mirror + "/") else href
+    if path.startswith("/t.co/"):
+        href = "https:/" + path
+    if href.startswith(("https://t.co/", "http://t.co/")):
+        return _web_link(anchor.get("title")) or _web_link(href)
+    if re.match(r"^/(?:\w+/status/\d+|i/(?:web/status|article)/\d+)(?:[/?#]|$)", path):
+        return _web_link("https://x.com" + path.removesuffix("#m"))
+    return _web_link(href)
+
+
+def _fxtwitter_text(status: dict) -> str:
+    """FxTwitter 通常已展开链接。仅替换正文中仍可对应的短链或展示地址。"""
+    raw = status.get("raw_text")
+    raw = raw if isinstance(raw, dict) else {}
+    entities = status.get("entities")
+    urls = entities.get("urls") if isinstance(entities, dict) else None
+    text = str(status.get("text") or "")
+    raw_text = str(raw.get("text") or "")
+    if not text and "text" not in status:
+        text = raw_text
+    replacements: dict[str, list[str]] = {}
+    missing: list[str] = []
+    for group in (raw.get("facets"), urls):
+        if not isinstance(group, list):
+            continue
+        for item in group:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type", "url") == "media" and not status.get("text"):
+                # raw_text 可能附带媒体的 t.co 地址，媒体由消息服务单独处理。
+                short = _web_link(item.get("original"))
+                if short:
+                    replacements[short] = [""]
+                continue
+            if item.get("type", "url") != "url":
+                continue
+            original = _web_link(item.get("original") or item.get("url"))
+            target = _web_link(item.get("replacement") or item.get("expanded_url")) or original
+            if not target:
+                continue
+            display = item.get("display") or item.get("display_url")
+            if not isinstance(display, str) or "." not in display or re.search(r"\s", display):
+                display = ""
+            # 有的实例会从 text 移除 t.co。只补 raw_text 里明确出现过的网页链接。
+            if (original and original in raw_text and original not in text and target not in text
+                    and not (display and display in text)
+                    and not re.match(r"https?://(?:x|twitter)\.com/i/web/status/", target)
+                    and target not in missing):
+                missing.append(target)
+            for key in (target, original):
+                if key and key in text:
+                    replacements[key] = [target]
+            if display and display in text and display not in (target, original):
+                replacements.setdefault(display, []).append(target)
+    card = status.get("card")
+    if isinstance(card, dict):
+        url = _web_link(card.get("url"))
+        if (url and url not in text and url not in missing
+                and not any(url in targets for targets in replacements.values())):
+            missing.append(url)
+    if not replacements:
+        return "\n".join([text, *missing]).strip() if missing else text
+
+    # 按最长地址一次替换，避免改写已展开网址内部的相同域名或二次替换。
+    keys = sorted(replacements, key=len, reverse=True)
+    boundary = r"[a-zA-Z0-9_./?=&%-]"
+    pattern = re.compile(
+        rf"(?<!{boundary})(?:" + "|".join(map(re.escape, keys)) + rf")(?!{boundary})"
+    )
+    counts = Counter(pattern.findall(text))
+    used = Counter()
+
+    def replace(match: re.Match) -> str:
+        key = match[0]
+        targets = replacements[key]
+        # 不同文章可能具有相同的省略标题，数量不符时不能猜测链接归属。
+        if len(targets) > 1 and len(targets) != counts[key]:
+            return key
+        url = targets[used[key]] if len(targets) > 1 else targets[0]
+        used[key] += 1
+        if not url:
+            return ""
+        if match.start() and not text[match.start() - 1].isspace():
+            url = " " + url
+        if match.end() < len(text) and not text[match.end()].isspace():
+            url += " "
+        return url
+
+    return "\n".join([pattern.sub(replace, text).strip(), *missing]).strip()
 
 
 class FxTwitterTimelineError(RuntimeError):
@@ -837,6 +954,45 @@ class TwitterAPI:
                 return True
         return False
 
+    def _nitter_text(self, container: Tag, *, quoted: bool = False) -> str:
+        """保留正文的换行与真实链接，不让引用帖、话题和用户名混入链接。"""
+        selector = "div.quote-text, div.tweet-content" if quoted else "div.tweet-content"
+        content = next((
+            node for node in container.select(selector)
+            if not self._is_nested_quote_element(node, container)
+        ), None)
+        text = ""
+        if content is not None:
+            # 媒体和直播解析还需要原始 DOM。
+            body = copy.copy(content)
+            for br in body.select("br"):
+                br.replace_with("\n")
+            for anchor in body.select("a"):
+                label = anchor.get_text().strip()
+                if label.startswith(("#", "＃", "@", "$")):
+                    if getattr(anchor.next_sibling, "name", None) == "a":
+                        anchor.insert_after(" ")
+                    continue
+                url = _nitter_link(anchor, self.nitter_url)
+                if not url:
+                    continue
+                # 只在缺失分隔符的边界补空格，避免把话题当成 URL 片段。
+                left, right = anchor.previous_sibling, anchor.next_sibling
+                if left is not None and not str(left)[-1:].isspace():
+                    url = " " + url
+                if right is not None and not str(right)[:1].isspace():
+                    url += " "
+                anchor.replace_with(url)
+            text = body.get_text().strip()
+
+        for card in container.select(".card a.card-container, .card a.card-content-container"):
+            if self._is_nested_quote_element(card, container):
+                continue
+            url = _nitter_link(card, self.nitter_url)
+            if url and url not in text.split():
+                text = f"{text}\n{url}".strip()
+        return text
+
     def _extract_images(
         self, container: Tag, include_nested_quotes: bool = False
     ) -> list[str]:
@@ -1211,7 +1367,7 @@ class TwitterAPI:
             "verified": self._fxtwitter_verified(author),
             "date": self._format_fxtwitter_date(status.get("created_at")),
             "tweet_id": str(status.get("id") or ""),
-            "text": str(status.get("text") or ""),
+            "text": _fxtwitter_text(status),
             "images": images,
             "videos": videos,
             "video_previews": previews,
@@ -1263,7 +1419,7 @@ class TwitterAPI:
                     "likes": stat_value("likes"),
                     "views": stat_value("views"),
                 },
-                "text": str(status.get("text") or ""),
+                "text": _fxtwitter_text(status),
                 "images": images,
                 "videos": videos,
                 "video_previews": previews,
@@ -1350,9 +1506,7 @@ class TwitterAPI:
             result["stats"] = self._extract_stats(main_tweet)
 
             # 获取推文正文
-            content_elem = main_tweet.select_one("div.tweet-content.media-body")
-            if content_elem:
-                result["text"] = content_elem.get_text(strip=True)
+            result["text"] = self._nitter_text(main_tweet)
 
             # 获取图片（仅主贴，排除视频/GIF缩略图）
             result["images"] = self._extract_images(main_tweet)
@@ -1390,9 +1544,6 @@ class TwitterAPI:
             # 获取引用推文（仅主贴）
             quote_elem = main_tweet.select_one("div.quote")
             if quote_elem:
-                quote_text_elem = quote_elem.select_one(
-                    "div.quote-text, div.tweet-content"
-                )
                 quote_author = quote_elem.select_one("a.fullname")
                 quote_username = quote_elem.select_one("a.username")
                 quote_link = quote_elem.select_one("a.quote-link")
@@ -1416,7 +1567,7 @@ class TwitterAPI:
                     ),
                     "date": self._extract_date(quote_elem),
                     "tweet_id": quote_id_match.group(1) if quote_id_match else "",
-                    "text": quote_text_elem.get_text(strip=True) if quote_text_elem else "",
+                    "text": self._nitter_text(quote_elem, quoted=True),
                     "images": (
                         []
                         if quote_live_stream

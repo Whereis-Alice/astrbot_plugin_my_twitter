@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import unicodedata
 from pathlib import Path
 
@@ -22,6 +23,7 @@ def tweet_card_render_options(context: dict | None = None) -> dict:
     options = {
         "type": "png",
         "scale": "device",
+        "full_page": True,
         "animations": "disabled",
         "caret": "hide",
         "timeout": 30000,
@@ -33,8 +35,6 @@ def tweet_card_render_options(context: dict | None = None) -> dict:
             "width": int(TWEET_CARD_WIDTH * TWEET_CARD_RENDER_SCALE),
             "height": estimate_tweet_card_height(context),
         }
-    else:
-        options["full_page"] = True
     return options
 
 
@@ -58,7 +58,15 @@ def _line_count(text: str, units_per_line: int) -> int:
         return 0
     lines = 0
     for part in str(text).splitlines() or [""]:
-        lines += max(1, math.ceil(_display_units(part) / units_per_line))
+        units = _display_units(part)
+        # 长 URL 的大写字母、宽字符和百分号编码常比普通英文宽，
+        # 浏览器还会在路径和参数之间提前折行。
+        for match in re.finditer(r"https?://\S+", part, re.IGNORECASE):
+            url = match[0]
+            if len(url) >= units_per_line:
+                units += sum(1 if c in "WMwm%" else 0.5 if c.isupper() else 0.1 for c in url)
+                units += units_per_line // 2
+        lines += max(1, math.ceil(units / units_per_line))
     return lines
 
 

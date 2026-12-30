@@ -109,3 +109,29 @@ def test_avatar_rendering_has_no_broken_images_or_layout_changes(
         assert page.locator(".shot").bounding_box()["height"] == height
     finally:
         page.close()
+
+
+@pytest.mark.parametrize("quoted", [False, True])
+@pytest.mark.parametrize("length", [80, 600])
+def test_long_url_and_trailing_text_fit_in_rendered_image(plugin_module, browser, quoted, length):
+    jinja = pytest.importorskip("jinja2")
+    pil = pytest.importorskip("PIL.Image")
+    renderer = sys.modules[f"{plugin_module.__package__}.twitter_renderer"]
+    text = "news https://example.org/article?id=" + "W" * length + "&lang=ja#news #Ci_en #シエン"
+    tweet = {"username": "artist", "text": text}
+    if quoted:
+        tweet = {"username": "author", "text": "quote", "quote": tweet}
+    context = renderer.build_tweet_card_context("author", tweet)
+    page = browser.new_page(viewport={"width": 1280, "height": 720})
+    try:
+        page.set_content(jinja.Template(renderer.load_tweet_card_template()).render(**context))
+        body = page.locator(".quote-text" if quoted else ".tweet-text")
+        assert body.inner_text() == text
+        box = body.bounding_box()
+        screenshot = page.screenshot(**renderer.tweet_card_render_options(context))
+        with pil.open(io.BytesIO(screenshot)) as image:
+            assert box["y"] + box["height"] <= image.height
+            if length == 80:
+                assert image.height - page.locator(".shot").bounding_box()["height"] < 100
+    finally:
+        page.close()
