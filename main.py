@@ -566,12 +566,12 @@ class MyTwitterPlugin(Star):
     @filter.command("推特状态", alias={"twitter_status"})
     @filter.permission_type(filter.PermissionType.ADMIN)
     async def twitter_status(self, event: AstrMessageEvent):
-        """查看数据继承、数据源和后台轮询状态。"""
+        """查看插件版本、数据继承、数据源和后台轮询状态。"""
         report = await self.get_kv_data(MIGRATION_KEY, self._migration_report)
         subs = await self._get_subs()
         states = {"completed": "已完成", "not_found": "未发现旧数据", "pending": "待执行", "disabled": "未启用", "failed": "失败（查看日志）"}
         yield event.plain_result(
-            f"我的推特 v1.0.3\n数据继承：{states.get(report.get('state'), report.get('state'))}\n"
+            f"我的推特 v1.1.0\n数据继承：{states.get(report.get('state'), report.get('state'))}\n"
             f"原订阅：{report.get('authors', 0)} 个推主 / {report.get('relations', 0)} 条关系\n"
             f"当前订阅：{len(subs)} 个推主\n数据源：{self.data_provider} / {'可用' if self._provider_ready else '待恢复'}\n"
             f"后台轮询：{'待命（原插件仍启用）' if self._legacy_plugin_active() else ('运行中' if self._running else '已暂停')}\n"

@@ -46,9 +46,7 @@ NITTER_REQUEST_HEADERS = {
     "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
 }
 FXTWITTER_REQUEST_HEADERS = {
-    "User-Agent": (
-        "AstrBot-My-Twitter/1.0.3"
-    ),
+    "User-Agent": "AstrBot-My-Twitter/1.1.0",
     "Accept": "application/json",
     "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
 }

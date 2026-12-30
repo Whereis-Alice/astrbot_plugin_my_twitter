@@ -7,7 +7,7 @@
 
 **订阅推送 · 全局屏蔽词 · 恢复不补发 · 视频与动图 · 原插件数据继承**
 
-[安装与迁移](#安装与迁移) · [全局屏蔽词](#全局屏蔽词) · [防刷屏策略](#防刷屏策略) · [使用指令](#使用指令) · [常见问题](#常见问题)
+[安装与迁移](#安装与迁移) · [全局屏蔽词](#全局屏蔽词) · [防刷屏策略](#防刷屏策略) · [使用指令](#使用指令) · [常见问题](#常见问题) · [更新日志](./CHANGELOG.md)
 </div>
 
 我的推特是基于 [Ars1027/astrbot_plugin_twitter](https://github.com/Ars1027/astrbot_plugin_twitter) 的独立衍生插件。保留 Nitter / FxTwitter 双数据源、翻译、截图、合并转发和订阅管理页面，重点改进数据继承、恢复推送和媒体完整性。
@@ -131,7 +131,7 @@ https://github.com/Whereis-Alice/astrbot_plugin_my_twitter
 | `/推特推送 开启` / `/推特推送 关闭` | 开关当前会话全部订阅的推送 |
 | `/推特测试 用户名` | 手动查看一条最新符合条件的推文 |
 | `/推特解析 推文链接` | 手动解析 `x.com` / `twitter.com` 帖子链接 |
-| `/推特状态` | 管理员查看迁移、待命与轮询状态 |
+| `/推特状态` | 管理员查看当前插件版本、迁移、待命与轮询状态 |
 | `/推特清空订阅` | 管理员操作；按提示确认后清空**所有会话**的订阅 |
 
 英文别名：`twitter_follow`、`twitter_batch_follow`、`twitter_unfollow`、`twitter_batch_unfollow`、`twitter_list`、`twitter_push`、`twitter_test`、`twitter_parse`、`twitter_status`、`twitter_clear_all`。
